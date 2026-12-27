@@ -1,0 +1,63 @@
+patches/src/main/kotlin/app/tvremote/TvRemotePatch.kt
+package app.tvremote
+
+import app.morphe.patcher.patch.resourcePatch
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+
+private fun Document.elements(tag: String): List<Element> {
+    val nodes = getElementsByTagName(tag)
+    return (0 until nodes.length).map { nodes.item(it) as Element }
+}
+
+@Suppress("unused")
+val tvRemotePatch = resourcePatch(
+    name = "Android TV support",
+    description = "Shows YouTube Music in the TV launcher and allows install without a touchscreen.",
+    default = false,
+) {
+    execute {
+        document("AndroidManifest.xml").use { document ->
+            val manifest = document.documentElement
+            val application = document.elements("application").first()
+
+            // Declare that touchscreen and leanback are optional.
+            listOf(
+                "android.hardware.touchscreen",
+                "android.software.leanback",
+            ).forEach { feature ->
+                val element = document.elements("uses-feature")
+                    .firstOrNull { it.getAttribute("android:name") == feature }
+                    ?: document.createElement("uses-feature").also {
+                        it.setAttribute("android:name", feature)
+                        manifest.insertBefore(it, application)
+                    }
+                element.setAttribute("android:required", "false")
+            }
+
+            // Add the TV launcher category next to the phone launcher category.
+            val leanback = "android.intent.category.LEANBACK_LAUNCHER"
+            document.elements("intent-filter").forEach { filter ->
+                val categories = filter.getElementsByTagName("category")
+                val names = (0 until categories.length).map {
+                    (categories.item(it) as Element).getAttribute("android:name")
+                }
+                if ("android.intent.category.LAUNCHER" in names && leanback !in names) {
+                    val category = document.createElement("category")
+                    category.setAttribute("android:name", leanback)
+                    filter.appendChild(category)
+                }
+            }
+
+            // TV launchers expect a banner. Reuse the app icon.
+            if (!application.hasAttribute("android:banner")) {
+                application.setAttribute("android:banner", application.getAttribute("android:icon"))
+            }
+
+            // Remove orientation locks so screens can display in landscape.
+            (document.elements("activity") + document.elements("activity-alias")).forEach {
+                it.removeAttribute("android:screenOrientation")
+            }
+        }
+    }
+}
